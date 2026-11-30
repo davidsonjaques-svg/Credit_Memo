@@ -35,6 +35,7 @@ def db():
         c.execute((ROOT / "supabase/phase3.sql").read_text())
         c.execute((ROOT / "supabase/phase5.sql").read_text())
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())
+        c.execute((ROOT / "supabase/dashboard.sql").read_text())
     os.environ["DATABASE_URL"] = URL
     import streamlit as st
     st.cache_data.clear(); st.cache_resource.clear()
@@ -505,3 +506,23 @@ def test_transaction_summary_approve_and_send(db):
     assert log == ["summary.approved", "summary.sent"]
     with psycopg.connect(URL, autocommit=True) as c:
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())    # re-run safe
+
+
+def test_dashboard_closed_on_and_odds(db):
+    """Closing a deal stamps closed_on; reopening clears it; stage odds default as agreed."""
+    import psycopg
+    deal_id = db.create_deal("Dashboard Test (Pty) Ltd", 1_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        assert c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0] is None
+        c.execute("update deals set stage='Closed', outcome='Funded' where id=%s", (deal_id,))
+        first = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        c.execute("update deals set closed_on='2026-10-31' where id=%s", (deal_id,))
+        c.execute("update deals set notes='x' where id=%s", (deal_id,))
+        kept = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        c.execute("update deals set outcome='In Progress' where id=%s", (deal_id,))
+        reopened = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        odds = c.execute("select stage_odds from org_settings limit 1").fetchone()[0]
+        c.execute((ROOT / "supabase/dashboard.sql").read_text())   # re-run safe
+    import datetime as dt
+    assert first == dt.date.today() and str(kept) == "2026-10-31" and reopened is None
+    assert odds == {"Lead": 10, "Intake": 20, "Due Diligence": 40, "Credit Committee": 60, "Lender Placement": 80}

@@ -165,6 +165,28 @@ locks it. **Mark as sent** records the date and, if a panel funder is chosen, a 
 the deal. **New version from this one** starts a fresh draft, e.g. for another lender. Approvers
 (or admins) change the prime rate in the side panel after each MPC meeting.
 
+## Dashboard (one-off)
+
+Run **`supabase/dashboard.sql`** in the SQL Editor (after `transaction_summary.sql`). It adds a
+closed date to deals (stamped automatically when a deal is funded, declined or withdrawn, and
+backfilled for deals already closed) and the stage odds used for expected fees: Lead 10%,
+Intake 20%, Due Diligence 40%, Credit Committee 60%, Lender Placement 80%.
+
+**Dashboard** sits next to Pipeline in the top bar. It's the Streamlit Deal Lifecycle Dashboard,
+reading live from the Deal Suite instead of an uploaded workbook, with revenue added:
+
+- Filters: period (year to date, quarter, 12 months, all time), deal lead, product
+- Headline figures: live pipeline, expected fees (open fee lines × stage odds), capital raised and
+  win rate, fees invoiced / paid / unpaid, screening SLA breaches (a deal still in Lead more than 7
+  days after it was opened), exceptions
+- Pipeline by stage (tap a stage to list its deals), fees by month, capital raised by month
+- Exceptions, ranked: SLA breaches, idle deals (no stage move in 30 days), deals in Due Diligence or
+  later with no mandate, and the revenue leakage alerts (not invoiced, overdue, exclusivity ending,
+  in tail)
+- Deal register with status filters, funder results, and a team view by deal lead
+- **Download report**: the same figures on the ScaleForce letterhead, A4 landscape with page
+  numbers (print to PDF from Chrome or Edge). **Deal register (CSV)** for Excel.
+
 ## Run locally
 
 ```bash

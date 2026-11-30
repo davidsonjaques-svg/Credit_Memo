@@ -865,3 +865,73 @@ export async function getSummaryWorkspace(dealId: string): Promise<SummaryWorksp
     })),
   };
 }
+
+// ── Dashboard ──────────────────────────────────────────────────────────────
+export type DashboardSource = {
+  ready: boolean;              // false until dashboard.sql has been run
+  data: import("@/lib/dashboard").DashData;
+  leads: { id: string; name: string }[];
+  products: string[];
+};
+
+export async function getDashboardSource(): Promise<DashboardSource> {
+  const supabase = await createClient();
+  const [pipe, closed, fees, mandates, subs, alerts, ready, settings, members] = await Promise.all([
+    supabase
+      .from("v_pipeline")
+      .select("id, deal_ref, deal_name, client, product, funder, funding_required, stage, outcome, owner_id, owner, stage_entered_at, created_at"),
+    supabase.from("deals").select("id, closed_on"),
+    supabase.from("fees").select("deal_id, amount, invoiced_on, paid_on"),
+    supabase.from("mandates").select("deal_id, terminated_on"),
+    supabase.from("submissions").select("deal_id, status, submitted_on, decision_on, amount_offered, accepted, funders(name)"),
+    supabase.from("v_fee_watch").select("deal_id, kind, message, since, amount"),
+    supabase.from("readiness_assessments").select("deal_id, score"),
+    supabase.from("org_settings").select("stage_odds").maybeSingle(),
+    supabase.from("members").select("id, full_name").eq("active", true).order("full_name"),
+  ]);
+
+  const closedOn = new Map((closed.data ?? []).map((r) => [r.id as string, (r as { closed_on?: string | null }).closed_on ?? null]));
+  const mandated = new Set((mandates.data ?? []).filter((m) => !m.terminated_on).map((m) => m.deal_id as string));
+  const score = new Map((ready.data ?? []).map((r) => [r.deal_id as string, r.score === null ? null : Number(r.score)]));
+  const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as { name?: string } | null;
+
+  const deals = (pipe.data ?? []).map((d) => ({
+    id: d.id,
+    ref: d.deal_ref,
+    name: d.deal_name,
+    client: d.client,
+    product: d.product,
+    amount: num(d.funding_required) ?? 0,
+    stage: d.stage,
+    outcome: d.outcome,
+    ownerId: d.owner_id,
+    owner: d.owner,
+    funder: d.funder,
+    createdAt: d.created_at,
+    stageEnteredAt: d.stage_entered_at,
+    closedOn: closedOn.get(d.id) ?? null,
+    readiness: score.get(d.id) ?? null,
+    hasMandate: mandated.has(d.id),
+  }));
+
+  return {
+    ready: !closed.error && !settings.error,
+    data: {
+      deals,
+      fees: (fees.data ?? []).map((x) => ({ dealId: x.deal_id, amount: num(x.amount) ?? 0, invoicedOn: x.invoiced_on, paidOn: x.paid_on })),
+      submissions: (subs.data ?? []).map((s) => ({
+        dealId: s.deal_id,
+        funder: one(s.funders)?.name ?? "Unknown funder",
+        status: s.status,
+        submittedOn: s.submitted_on,
+        decisionOn: s.decision_on,
+        amountOffered: num(s.amount_offered),
+        accepted: Boolean(s.accepted),
+      })),
+      alerts: (alerts.data ?? []).map((a) => ({ dealId: a.deal_id, kind: a.kind, message: a.message, since: a.since, amount: num(a.amount) })),
+      odds: (settings.data?.stage_odds as Record<string, number> | undefined) ?? {},
+    },
+    leads: (members.data ?? []).map((m) => ({ id: m.id, name: m.full_name })),
+    products: [...new Set(deals.map((d) => d.product).filter((p): p is string => Boolean(p)))].sort(),
+  };
+}

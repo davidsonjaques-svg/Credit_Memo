@@ -129,3 +129,41 @@ body {
 
 /* A horizontally scrolling box that never widens the page on a phone */
 .scroll-x { overflow-x: auto; contain: inline-size; }
+
+/* ── Dashboard report: printed only, A4 landscape on the letterhead ─────── */
+.dash-report { display: none; }
+@media print {
+  @page dashreport {
+    size: A4 landscape; margin: 12mm 12mm 16mm;
+    @bottom-center {
+      content: "ScaleForce Capital (Pty) Ltd | Reg. No. 2026/394492/07 | Johannesburg, South Africa  ·  Private & Confidential | Page " counter(page) " of " counter(pages);
+      font-size: 7pt; color: #5b6474;
+    }
+  }
+  .dash-report { display: block; page: dashreport; color: #0a1628; font-size: 8pt; line-height: 1.4; }
+  .dash-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+.dr-letterhead { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 2.5mm; border-bottom: 1.5px solid #c9a84c; }
+.dr-brand { font-weight: 800; letter-spacing: .32em; font-size: 14pt; line-height: 1; }
+.dr-brand span { color: #c9a84c; }
+.dr-tagline { margin-top: 1.4mm; font-size: 7.4pt; font-style: italic; color: #6b5310; }
+.dr-right { text-align: right; font-size: 7.6pt; color: #3a4b66; line-height: 1.5; }
+.dr-title { font-size: 15pt; font-weight: 800; margin-top: 4mm; }
+.dr-sub { color: #3a4b66; margin-bottom: 3.5mm; }
+.dr-kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2.5mm; margin-bottom: 4mm; }
+.dr-kpi { border: 1px solid #e2ded3; border-top: 2.5px solid #c9a84c; padding: 2mm 2.5mm; }
+.dr-kl { font-size: 6.8pt; text-transform: uppercase; letter-spacing: .08em; color: #5b6474; }
+.dr-kv { font-size: 14pt; font-weight: 800; margin-top: .5mm; }
+.dr-ks { font-size: 7pt; color: #5b6474; }
+.dr-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+.dr-h { font-size: 9pt; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; border-bottom: 1.5px solid #c9a84c; padding-bottom: 1mm; margin: 4.5mm 0 2mm; break-after: avoid; }
+.dr-table { width: 100%; border-collapse: collapse; }
+.dr-table th { background: #0a1628; color: #fff; text-align: left; padding: 1.4mm 2mm; font-size: 7.4pt; }
+.dr-table td { padding: 1.3mm 2mm; border-bottom: 1px solid #ece9e0; vertical-align: top; }
+.dr-table tr { break-inside: avoid; }
+.dr-table tbody tr:nth-child(even) td { background: #f7f5ef; }
+.dr-table .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dr-bad { color: #9b2c2c; font-weight: 700; }
+.dr-warn { color: #8a5a00; font-weight: 700; }
+.dr-ok { color: #2e7d32; font-weight: 700; }
+.dr-foot { margin-top: 5mm; padding-top: 2mm; border-top: 1px solid #e2ded3; font-size: 7pt; color: #5b6474; }
