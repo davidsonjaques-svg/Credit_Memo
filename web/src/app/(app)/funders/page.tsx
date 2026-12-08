@@ -57,6 +57,12 @@ async function Panel() {
                       {f.kind ?? "Type not set"}
                       {f.active ? "" : " · inactive"}
                     </div>
+                    {f.route ? (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <Pill tone={f.route === "fast_track" ? "ok" : "gold"}>{f.route === "fast_track" ? "Fast track" : "Structured"}</Pill>
+                        {!f.criteriaConfirmed ? <Pill tone="warn">Rules assumed</Pill> : null}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-3 py-3 text-slate">{f.instruments.join(", ") || "–"}</td>
                   <td className="whitespace-nowrap px-3 py-3 text-slate">{ticket(f.minAmount, f.maxAmount)}</td>

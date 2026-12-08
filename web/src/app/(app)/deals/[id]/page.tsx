@@ -12,7 +12,9 @@ import {
 } from "@/components/forms/commercial-forms";
 import { DetailsForm, NoteForm, StageForm } from "@/components/forms/deal-forms";
 import { ReadinessForm } from "@/components/forms/readiness-form";
-import { FIT_ORDER, matchFunder, type Fit } from "@/lib/match";
+import { MatchCard } from "@/components/deal/match-card";
+import { RetainerCard } from "@/components/deal/retainer-card";
+import { matchPanel } from "@/lib/match";
 import { OWNER_LABEL, scoreReadiness, type ReadinessConfig } from "@/lib/readiness";
 import {
   STAGES,
@@ -20,11 +22,12 @@ import {
   getDeal,
   getFeeStructures,
   getFunders,
+  getMatchFacts,
   getMember,
   getReadiness,
+  getRetainer,
   getTeam,
   type FeeLine,
-  type Funder,
   type ReadinessRecord,
   type Mandate,
   type Submission,
@@ -53,6 +56,20 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
     getReadiness(id),
   ]);
   if (!result) notFound();
+  const scored =
+    readiness.config && readiness.record ? scoreReadiness(readiness.config, readiness.record.answers) : null;
+  const [facts, retainer] = await Promise.all([
+    getMatchFacts(id, {
+      product: result.deal.product,
+      amount: result.deal.fundingRequired,
+      score: readiness.record?.score ?? null,
+      answers: (readiness.record?.answers ?? {}) as Record<string, string>,
+    }),
+    getRetainer(id),
+  ]);
+  const route = matchPanel(funders, facts, rand).advice.route;
+  const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date());
+  const successFee = commercials.fees.reduce((s, f) => s + f.amount, 0);
   const teamOptions = team.map((m) => ({ id: m.id, label: m.fullName }));
   const funderOptions = funders.map((f) => ({ id: f.id, label: f.name }));
   const { deal, trail, recommendation } = result;
@@ -167,13 +184,7 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
             )}
           </Card>
           <ReadinessCard dealId={deal.id} config={readiness.config} record={readiness.record} />
-          <FunderMatchCard
-            funders={funders}
-            product={deal.product}
-            amount={deal.fundingRequired}
-            score={readiness.record?.score ?? null}
-            submitted={new Set(commercials.submissions.map((s) => s.funderId))}
-          />
+          <MatchCard funders={funders} facts={facts} submitted={new Set(commercials.submissions.map((s) => s.funderId))} />
           <MandateCard
             dealId={deal.id}
             mandate={commercials.mandate}
@@ -181,6 +192,15 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
             structures={structures}
             fundingRequired={deal.fundingRequired}
             product={deal.product}
+          />
+          <RetainerCard
+            dealId={deal.id}
+            data={retainer}
+            gaps={(scored?.register ?? []).map((g) => ({ code: g.code, title: g.title }))}
+            quote={scored ? { billableHours: scored.quote.billableHours, weeksToReady: scored.weeksToReady } : null}
+            successFee={successFee}
+            route={route}
+            todayIso={todayIso}
           />
           <SubmissionsCard dealId={deal.id} submissions={commercials.submissions} funders={funderOptions} />
           <Card className="flex flex-col gap-4">
@@ -383,70 +403,6 @@ function ReadinessCard({
           />
         </div>
       </details>
-    </Card>
-  );
-}
-
-const FIT_LABEL: Record<Fit, { label: string; tone: "ok" | "gold" | "neutral" | "bad" }> = {
-  strong: { label: "Strong fit", tone: "ok" },
-  moderate: { label: "Possible fit", tone: "gold" },
-  unknown: { label: "Appetite unknown", tone: "neutral" },
-  weak: { label: "Weak fit", tone: "bad" },
-};
-
-function FunderMatchCard({
-  funders,
-  product,
-  amount,
-  score,
-  submitted,
-}: {
-  funders: Funder[];
-  product: string | null;
-  amount: number;
-  score: number | null;
-  submitted: Set<string>;
-}) {
-  const matches = funders
-    .map((f) => matchFunder(f, { product, amount, score }, rand))
-    .sort((a, b) => FIT_ORDER[a.fit] - FIT_ORDER[b.fit] || a.name.localeCompare(b.name));
-  const unknown = matches.filter((m) => m.fit === "unknown").length;
-
-  return (
-    <Card className="flex flex-col gap-3">
-      <div>
-        <h2 className="text-base font-semibold">Funder match</h2>
-        <p className="mt-1 text-sm text-muted">
-          The panel ranked against this deal&rsquo;s product, amount{score !== null ? " and readiness score" : ""}.
-          {unknown > 0 ? (
-            <>
-              {" "}
-              {unknown} {unknown === 1 ? "funder has" : "funders have"} no appetite on file yet;{" "}
-              <Link href="/funders" className="underline underline-offset-2">
-                fill it in
-              </Link>{" "}
-              to sharpen the match.
-            </>
-          ) : null}
-        </p>
-      </div>
-      <ul className="flex flex-col">
-        {matches.map((m) => (
-          <li key={m.funderId} className="flex flex-col gap-1 border-t border-sand-2 py-2.5">
-            <span className="flex flex-wrap items-center gap-2">
-              <Link href={`/funders/${m.funderId}`} className="text-sm font-semibold hover:underline">
-                {m.name}
-              </Link>
-              <Pill tone={FIT_LABEL[m.fit].tone}>{FIT_LABEL[m.fit].label}</Pill>
-              {submitted.has(m.funderId) ? <Pill tone="zoho">Submitted</Pill> : null}
-            </span>
-            <span className="text-xs text-muted">
-              {m.reasons.join(" · ")}
-              {m.testsHardest ? ` · Tests hardest: ${m.testsHardest}` : ""}
-            </span>
-          </li>
-        ))}
-      </ul>
     </Card>
   );
 }

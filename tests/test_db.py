@@ -36,6 +36,7 @@ def db():
         c.execute((ROOT / "supabase/phase5.sql").read_text())
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())
         c.execute((ROOT / "supabase/dashboard.sql").read_text())
+        c.execute((ROOT / "supabase/matching_retainer.sql").read_text())
     os.environ["DATABASE_URL"] = URL
     import streamlit as st
     st.cache_data.clear(); st.cache_resource.clear()
@@ -526,3 +527,38 @@ def test_dashboard_closed_on_and_odds(db):
     import datetime as dt
     assert first == dt.date.today() and str(kept) == "2026-10-31" and reopened is None
     assert odds == {"Lead": 10, "Intake": 20, "Due Diligence": 40, "Credit Committee": 60, "Lender Placement": 80}
+
+
+def test_matching_rules_and_retainer(db):
+    """Funder routes seeded as assumptions; one open retainer per deal; one retainer invoice per month."""
+    import psycopg
+    deal_id = db.create_deal("Retainer Test (Pty) Ltd", 12_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        org = c.execute("select org_id from deals where id=%s", (deal_id,)).fetchone()[0]
+        mc = c.execute("select route, max_amount, required_docs, criteria_confirmed from funders where org_id=%s and name='Merchant Capital'", (org,)).fetchone()
+        bpl = c.execute("select route, min_amount, max_amount, security_required from funders where org_id=%s and name='Business Partners Limited'", (org,)).fetchone()
+        c.execute("insert into retainers (org_id, deal_id, hours_per_month) values (%s, %s, 20)", (org, deal_id))
+        try:
+            c.execute("insert into retainers (org_id, deal_id, hours_per_month) values (%s, %s, 10)", (org, deal_id))
+            raise AssertionError("second open retainer should fail")
+        except psycopg.errors.UniqueViolation:
+            pass
+        try:
+            c.execute("update retainers set status='active' where deal_id=%s", (deal_id,))
+            raise AssertionError("active retainer needs a start date")
+        except psycopg.errors.CheckViolation:
+            pass
+        r = c.execute("update retainers set status='active', start_on='2026-12-01' where deal_id=%s returning id, hourly_rate, admin_pct, success_credit_pct, rollover_months", (deal_id,)).fetchone()
+        c.execute("insert into fees (org_id, deal_id, kind, description, amount, period_month) values (%s, %s, 'retainer', 'Retainer Dec 2026', 32000, '2026-12-01')", (org, deal_id))
+        try:
+            c.execute("insert into fees (org_id, deal_id, kind, description, amount, period_month) values (%s, %s, 'retainer', 'again', 32000, '2026-12-01')", (org, deal_id))
+            raise AssertionError("second retainer line for the same month should fail")
+        except psycopg.errors.UniqueViolation:
+            pass
+        c.execute("insert into time_entries (org_id, deal_id, retainer_id, hours, description, gap_code) values (%s, %s, %s, 3.5, 'Rebuilt management accounts', 'GAP-MGMT-STALE')", (org, deal_id, r[0]))
+        audit = c.execute("select count(*) from activity_log where deal_id=%s and action like 'retainers.%%'", (deal_id,)).fetchone()[0]
+        c.execute((ROOT / "supabase/matching_retainer.sql").read_text())   # re-run safe
+    assert mc[0] == "fast_track" and float(mc[1]) == 5_000_000 and mc[2] == ["bank_statements"] and mc[3] is False
+    assert bpl[0] == "structured" and float(bpl[1]) == 500_000 and float(bpl[2]) == 50_000_000 and bpl[3] is True
+    assert float(r[1]) == 1450 and float(r[2]) == 0.10 and float(r[3]) == 15 and r[4] == 1
+    assert audit == 2

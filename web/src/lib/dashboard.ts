@@ -1,3 +1,5 @@
+import { ledger, type Retainer, type TimeEntry } from "@/lib/retainer";
+
 /**
  * Deal Suite dashboard: every figure is worked out here from the rows
  * Supabase holds (deals, fees, mandates, submissions, revenue alerts), so the
@@ -34,7 +36,19 @@ export type DashDeal = {
   readiness: number | null;
   hasMandate: boolean;
 };
-export type DashFee = { dealId: string; amount: number; invoicedOn: string | null; paidOn: string | null };
+export type DashFee = {
+  dealId: string;
+  amount: number;
+  invoicedOn: string | null;
+  paidOn: string | null;
+  kind?: string;
+};
+export type DashRetainer = {
+  dealId: string;
+  retainer: Retainer;
+  entries: TimeEntry[];
+  lines: { kind: "retainer" | "overage"; periodMonth: string | null }[];
+};
 export type DashSubmission = {
   dealId: string;
   funder: string;
@@ -57,6 +71,7 @@ export type DashData = {
   submissions: DashSubmission[];
   alerts: DashAlert[];
   odds: Record<string, number>;
+  retainers?: DashRetainer[];
 };
 
 export type Period = "ytd" | "qtd" | "12m" | "all";
@@ -226,6 +241,21 @@ export function buildDashboard(data: DashData, f: Filters, today: Date = new Dat
       detail: a.message + (a.amount ? ` (${rShort(a.amount)})` : ""),
       days: a.since ? Math.max(0, daysBetween(toDate(a.since), today)) : 0,
     });
+  }
+  // Retainers: months not billed, overage not billed
+  const todayIso = ymd(today);
+  for (const rt of data.retainers ?? []) {
+    const d = byDeal.get(rt.dealId);
+    if (!d || rt.retainer.status !== "active") continue;
+    const lines = rt.lines.map((x, i) => ({ id: String(i), kind: x.kind, periodMonth: x.periodMonth, amount: 0, description: "", invoicedOn: null, paidOn: null }));
+    for (const m of ledger(rt.retainer, rt.entries, lines, todayIso)) {
+      if (!m.retainerLine)
+        ex.push({ severity: "high", kind: "Retainer not billed", dealId: d.id, ref: d.ref, client: d.client, detail: `${m.label} retainer (${rShort(m.retainerFee)}) not added to invoices`, days: daysBetween(toDate(`${m.key}-01`), today) });
+      if (m.overageBillable > 0 && !m.overageLine)
+        ex.push({ severity: "high", kind: "Overage not billed", dealId: d.id, ref: d.ref, client: d.client, detail: `${m.overageBillable} h over the bank in ${m.label} (${rShort(m.overageFee)})`, days: daysBetween(toDate(`${m.key}-01`), today) });
+      if (m.overageOverCap > 0)
+        ex.push({ severity: "medium", kind: "Over the cap", dealId: d.id, ref: d.ref, client: d.client, detail: `${m.overageOverCap} h beyond the overage cap in ${m.label}: get the client's approval to bill`, days: daysBetween(toDate(`${m.key}-01`), today) });
+    }
   }
   ex.sort((a, b) => (a.severity === b.severity ? b.days - a.days : a.severity === "high" ? -1 : 1));
 

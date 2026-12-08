@@ -299,6 +299,15 @@ export type Funder = {
   contactPhone: string | null;
   notes: string | null;
   active: boolean;
+  // Matching rules (matching_retainer.sql); null until filled in
+  route: "fast_track" | "structured" | null;
+  minTradingMonths: number | null;
+  minMonthlyTurnover: number | null;
+  maxRdCount: number | null;
+  statementMonths: number | null;
+  securityRequired: boolean | null;
+  turnaroundDays: number | null;
+  criteriaConfirmed: boolean;
 };
 
 type FunderRow = {
@@ -316,6 +325,14 @@ type FunderRow = {
   contact_phone: string | null;
   notes: string | null;
   active: boolean;
+  route?: "fast_track" | "structured" | null;
+  min_trading_months?: number | null;
+  min_monthly_turnover?: number | string | null;
+  max_rd_count?: number | null;
+  statement_months?: number | null;
+  security_required?: boolean | null;
+  turnaround_days?: number | null;
+  criteria_confirmed?: boolean;
 };
 
 const num = (v: number | string | null) => (v === null || v === "" ? null : Number(v));
@@ -336,25 +353,40 @@ function toFunder(r: FunderRow): Funder {
     contactPhone: r.contact_phone,
     notes: r.notes,
     active: r.active,
+    route: r.route ?? null,
+    minTradingMonths: r.min_trading_months ?? null,
+    minMonthlyTurnover: num(r.min_monthly_turnover ?? null),
+    maxRdCount: r.max_rd_count ?? null,
+    statementMonths: r.statement_months ?? null,
+    securityRequired: r.security_required ?? null,
+    turnaroundDays: r.turnaround_days ?? null,
+    criteriaConfirmed: Boolean(r.criteria_confirmed),
   };
 }
 
-const FUNDER_COLS =
+const FUNDER_BASE_COLS =
   "id, name, kind, instruments, min_amount, max_amount, min_readiness_score, tests_hardest, required_docs, contact_name, contact_email, contact_phone, notes, active";
+const FUNDER_COLS = `${FUNDER_BASE_COLS}, route, min_trading_months, min_monthly_turnover, max_rd_count, statement_months, security_required, turnaround_days, criteria_confirmed`;
 
 export async function getFunders(includeInactive = false): Promise<Funder[]> {
   const supabase = await createClient();
-  let q = supabase.from("funders").select(FUNDER_COLS).order("name");
-  if (!includeInactive) q = q.eq("active", true);
-  const { data, error } = await q;
+  const run = (cols: string) => {
+    let q = supabase.from("funders").select(cols).order("name");
+    if (!includeInactive) q = q.eq("active", true);
+    return q;
+  };
+  let { data, error } = await run(FUNDER_COLS);
+  if (error) ({ data, error } = await run(FUNDER_BASE_COLS)); // matching_retainer.sql not run yet
   if (error) throw new Error(`Could not load funders: ${error.message}`);
-  return (data as FunderRow[]).map(toFunder);
+  return (data as unknown as FunderRow[]).map(toFunder);
 }
 
 export async function getFunder(id: string): Promise<Funder | null> {
   const supabase = await createClient();
-  const { data } = await supabase.from("funders").select(FUNDER_COLS).eq("id", id).maybeSingle();
-  return data ? toFunder(data as FunderRow) : null;
+  const first = await supabase.from("funders").select(FUNDER_COLS).eq("id", id).maybeSingle();
+  let data: unknown = first.data;
+  if (first.error) data = (await supabase.from("funders").select(FUNDER_BASE_COLS).eq("id", id).maybeSingle()).data;
+  return data ? toFunder(data as unknown as FunderRow) : null;
 }
 
 /** Deal counts per funder: placed deals and open submissions. */
@@ -472,6 +504,7 @@ export async function getCommercials(dealId: string): Promise<{
       .from("fees")
       .select("id, kind, description, amount, invoice_ref, invoiced_on, paid_on, sort")
       .eq("deal_id", dealId)
+      .not("kind", "in", "(retainer,overage)") // retainer lines live on the retainer card
       .order("sort"),
     supabase
       .from("submissions")
@@ -881,7 +914,7 @@ export async function getDashboardSource(): Promise<DashboardSource> {
       .from("v_pipeline")
       .select("id, deal_ref, deal_name, client, product, funder, funding_required, stage, outcome, owner_id, owner, stage_entered_at, created_at"),
     supabase.from("deals").select("id, closed_on"),
-    supabase.from("fees").select("deal_id, amount, invoiced_on, paid_on"),
+    supabase.from("fees").select("deal_id, amount, invoiced_on, paid_on, kind"),
     supabase.from("mandates").select("deal_id, terminated_on"),
     supabase.from("submissions").select("deal_id, status, submitted_on, decision_on, amount_offered, accepted, funders(name)"),
     supabase.from("v_fee_watch").select("deal_id, kind, message, since, amount"),
@@ -889,6 +922,38 @@ export async function getDashboardSource(): Promise<DashboardSource> {
     supabase.from("org_settings").select("stage_odds").maybeSingle(),
     supabase.from("members").select("id, full_name").eq("active", true).order("full_name"),
   ]);
+
+  // Retainers (matching_retainer.sql); none until it has been run
+  const [rets, times, retFees] = await Promise.all([
+    supabase.from("retainers").select("id, deal_id, status, hours_per_month, hourly_rate, admin_pct, min_term_months, rollover_months, overage_cap_hours, success_credit_pct, start_on, end_on").eq("status", "active"),
+    supabase.from("time_entries").select("deal_id, worked_on, hours, billable"),
+    supabase.from("fees").select("deal_id, kind, period_month").in("kind", ["retainer", "overage"]),
+  ]);
+  const retainers = rets.error
+    ? []
+    : (rets.data ?? []).map((r) => ({
+        dealId: r.deal_id as string,
+        retainer: {
+          id: r.id,
+          status: r.status,
+          hoursPerMonth: Number(r.hours_per_month),
+          hourlyRate: Number(r.hourly_rate),
+          adminPct: Number(r.admin_pct),
+          minTermMonths: r.min_term_months,
+          rolloverMonths: r.rollover_months,
+          overageCapHours: r.overage_cap_hours === null ? null : Number(r.overage_cap_hours),
+          successCreditPct: Number(r.success_credit_pct),
+          startOn: r.start_on,
+          endOn: r.end_on,
+          notes: null,
+        },
+        lines: (retFees.data ?? [])
+          .filter((x) => x.deal_id === r.deal_id)
+          .map((x) => ({ kind: x.kind as "retainer" | "overage", periodMonth: x.period_month as string | null })),
+        entries: (times.data ?? [])
+          .filter((t) => t.deal_id === r.deal_id)
+          .map((t, i) => ({ id: String(i), workedOn: t.worked_on, hours: Number(t.hours), billable: t.billable, description: "", gapCode: null, member: null })),
+      }));
 
   const closedOn = new Map((closed.data ?? []).map((r) => [r.id as string, (r as { closed_on?: string | null }).closed_on ?? null]));
   const mandated = new Set((mandates.data ?? []).filter((m) => !m.terminated_on).map((m) => m.deal_id as string));
@@ -918,7 +983,8 @@ export async function getDashboardSource(): Promise<DashboardSource> {
     ready: !closed.error && !settings.error,
     data: {
       deals,
-      fees: (fees.data ?? []).map((x) => ({ dealId: x.deal_id, amount: num(x.amount) ?? 0, invoicedOn: x.invoiced_on, paidOn: x.paid_on })),
+      fees: (fees.data ?? []).map((x) => ({ dealId: x.deal_id, amount: num(x.amount) ?? 0, invoicedOn: x.invoiced_on, paidOn: x.paid_on, kind: x.kind as string })),
+      retainers,
       submissions: (subs.data ?? []).map((s) => ({
         dealId: s.deal_id,
         funder: one(s.funders)?.name ?? "Unknown funder",
@@ -933,5 +999,131 @@ export async function getDashboardSource(): Promise<DashboardSource> {
     },
     leads: (members.data ?? []).map((m) => ({ id: m.id, name: m.full_name })),
     products: [...new Set(deals.map((d) => d.product).filter((p): p is string => Boolean(p)))].sort(),
+  };
+}
+
+
+// ── Funder matching facts ──────────────────────────────────────────────────
+/** What the Deal Suite knows about a deal for matching: Fact Sheet, documents, readiness. */
+export async function getMatchFacts(dealId: string, base: { product: string | null; amount: number; score: number | null; answers: Record<string, string> }) {
+  type DocCode = import("@/lib/match").DocCode;
+  const supabase = await createClient();
+  const [sheet, docs, periods] = await Promise.all([
+    supabase.from("fact_sheets").select("payload").eq("deal_id", dealId).order("version", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("documents").select("doc_type, file_name").eq("deal_id", dealId),
+    supabase.from("financial_periods").select("period_type").eq("deal_id", dealId),
+  ]);
+  const p = (sheet.data?.payload ?? {}) as Record<string, unknown>;
+  const form = (p._form ?? {}) as Record<string, unknown>;
+  const bank = (p.bank_statements ?? {}) as Record<string, unknown>;
+  const n = (v: unknown) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+  const years = n(form.yearsInBusiness ?? p.years_in_business);
+  const credits = n(form.avgMonthlyCredits ?? bank.avg_monthly_credits);
+  const rds = form.rdCount ?? bank.rd_count;
+  const months = n(form.monthsBankStmts ?? bank.months_reviewed);
+
+  const types = new Set((docs.data ?? []).map((d) => d.doc_type as string));
+  const names = (docs.data ?? []).map((d) => String(d.file_name).toLowerCase());
+  const ptypes = new Set((periods.data ?? []).map((r) => r.period_type as string));
+  const a = base.answers;
+  const fromAnswer = (id: string): "yes" | "no" | "unknown" => (a[id] === "pass" ? "yes" : a[id] === "fail" ? "no" : "unknown");
+  const named = (re: RegExp) => names.some((x) => re.test(x));
+
+  const docsEv: Record<DocCode, "yes" | "no" | "unknown"> = {
+    bank_statements: types.has("BANK_STATEMENT") || (months ?? 0) > 0 ? "yes" : "no",
+    afs: types.has("AFS") || ptypes.has("AFS") || a["1.1"] === "pass" ? "yes" : "no",
+    mgmt_accounts: types.has("MGMT_ACCOUNTS") || ptypes.has("MGMT") || a["1.3"] === "pass" ? "yes" : "no",
+    projections: named(/projection|forecast|cash ?flow/) ? "yes" : "unknown",
+    security: fromAnswer("4.3"),
+    valuation: named(/valuation/) ? "yes" : "unknown",
+    tax_clearance: named(/tax|sars|tcs/) ? "yes" : fromAnswer("5.1"),
+    bbbee: named(/bbbee|b-bbee|bee cert|affidavit/) ? "yes" : fromAnswer("5.4"),
+    rental_schedule: named(/rent|lease schedule/) ? "yes" : "unknown",
+  };
+
+  return {
+    product: base.product,
+    amount: base.amount,
+    score: base.score,
+    tradingMonths: years === null || years === 0 ? null : years * 12,
+    avgMonthlyCredits: credits === null || credits === 0 ? null : credits,
+    rdCount: rds === null || rds === undefined || rds === "" ? null : Number(rds),
+    statementMonths: months,
+    docs: docsEv,
+  };
+}
+
+
+// ── Readiness retainer ─────────────────────────────────────────────────────
+export type RetainerData = {
+  ready: boolean; // false until matching_retainer.sql has been run
+  retainer: import("@/lib/retainer").Retainer | null;
+  entries: import("@/lib/retainer").TimeEntry[];
+  fees: (import("@/lib/retainer").RetainerFee & { invoiceRef: string | null })[];
+};
+
+export async function getRetainer(dealId: string): Promise<RetainerData> {
+  const supabase = await createClient();
+  const r = await supabase
+    .from("retainers")
+    .select("id, status, hours_per_month, hourly_rate, admin_pct, min_term_months, rollover_months, overage_cap_hours, success_credit_pct, start_on, end_on, notes, created_at")
+    .eq("deal_id", dealId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (r.error) return { ready: false, retainer: null, entries: [], fees: [] };
+  const row = r.data;
+  const [entries, fees] = await Promise.all([
+    supabase
+      .from("time_entries")
+      .select("id, worked_on, hours, description, gap_code, billable, member:member_id(full_name)")
+      .eq("deal_id", dealId)
+      .order("worked_on", { ascending: false })
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("fees")
+      .select("id, kind, period_month, amount, description, invoice_ref, invoiced_on, paid_on")
+      .eq("deal_id", dealId)
+      .in("kind", ["retainer", "overage"])
+      .order("period_month"),
+  ]);
+  const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as { full_name?: string } | null;
+  return {
+    ready: true,
+    retainer: row
+      ? {
+          id: row.id,
+          status: row.status,
+          hoursPerMonth: Number(row.hours_per_month),
+          hourlyRate: Number(row.hourly_rate),
+          adminPct: Number(row.admin_pct),
+          minTermMonths: row.min_term_months,
+          rolloverMonths: row.rollover_months,
+          overageCapHours: row.overage_cap_hours === null ? null : Number(row.overage_cap_hours),
+          successCreditPct: Number(row.success_credit_pct),
+          startOn: row.start_on,
+          endOn: row.end_on,
+          notes: row.notes,
+        }
+      : null,
+    entries: (entries.data ?? []).map((e) => ({
+      id: e.id,
+      workedOn: e.worked_on,
+      hours: Number(e.hours),
+      description: e.description,
+      gapCode: e.gap_code,
+      billable: e.billable,
+      member: one(e.member)?.full_name ?? null,
+    })),
+    fees: (fees.data ?? []).map((f) => ({
+      id: f.id,
+      kind: f.kind,
+      periodMonth: f.period_month,
+      amount: Number(f.amount),
+      description: f.description,
+      invoiceRef: f.invoice_ref,
+      invoicedOn: f.invoiced_on,
+      paidOn: f.paid_on,
+    })),
   };
 }

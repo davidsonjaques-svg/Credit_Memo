@@ -187,6 +187,35 @@ reading live from the Deal Suite instead of an uploaded workbook, with revenue a
 - **Download report**: the same figures on the ScaleForce letterhead, A4 landscape with page
   numbers (print to PDF from Chrome or Edge). **Deal register (CSV)** for Excel.
 
+## Funder matching and readiness retainers (one-off)
+
+Run **`supabase/matching_retainer.sql`** in the SQL Editor (after `dashboard.sql`).
+
+**Matching.** Each funder is on the **fast track** (decides mainly on bank statements, e.g.
+Merchant Capital up to R5m: submit quickly, success fee only) or the **structured** route (banks
+and institutions that need financials, security and structuring: billable readiness work). On
+the deal file, **Funder match** runs every funder's checks (product, ticket, months trading,
+monthly turnover, returned debits, months of statements, security, readiness score) against the
+Fact Sheet, readiness answers and documents on file, lists the documents each funder still needs,
+and recommends a route. Unknowns show as "to confirm", never as a fail.
+
+The SQL seeds the panel with **starting assumptions** (route, ticket sizes, documents), marked
+"Rules assumed" on the Funders page until someone ticks "confirmed" on the funder. Edit them on
+each funder's page under *Matching rules*.
+
+**Retainer.** For structured deals, the **Readiness retainer** card suggests hours from the
+readiness gap list (ScaleForce hours spread over the time to readiness, at least 3 months), and
+proposes a monthly bank of billable hours at R1,450 an hour plus 10% admin, paid in advance:
+
+- unused hours roll over for one month, then lapse
+- time beyond the bank is overage, billed monthly up to a cap; above the cap needs approval
+- retainer fees paid are credited against the success fee, capped at 15% of the success fee
+- log time per gap; the hour bank, effective hourly rate and each month's billing show on the card
+- **Bill** adds the month's retainer or overage to the deal's invoices (each month only once);
+  mark them invoiced and paid as usual. The dashboard flags months and overage not yet billed.
+
+The retainer terms are commercial suggestions: have the engagement-letter wording checked.
+
 ## Run locally
 
 ```bash
