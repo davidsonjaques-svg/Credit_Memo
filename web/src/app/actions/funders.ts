@@ -39,6 +39,36 @@ export async function saveFunder(_prev: FormState, f: FormData): Promise<FormSta
     return { error: "Minimum readiness score is a whole number from 0 to 100.", ok: null };
   }
 
+  const whole = (k: string, max = 100000): number | null | "bad" => {
+    const raw = text(f, k);
+    if (!raw) return null;
+    const v = Number(raw);
+    return Number.isInteger(v) && v >= 0 && v <= max ? v : "bad";
+  };
+  const tradingMonths = whole("minTradingMonths", 600);
+  const rdMax = whole("maxRdCount", 1000);
+  const stmtMonths = whole("statementMonths", 24);
+  const turnaround = whole("turnaroundDays", 1000);
+  const turnover = money(text(f, "minMonthlyTurnover"));
+  if ([tradingMonths, rdMax, stmtMonths, turnaround, turnover].includes("bad")) {
+    return { error: "Matching rules must be whole numbers (turnover in rand).", ok: null };
+  }
+  const route = text(f, "route");
+  const security = text(f, "securityRequired");
+  const docs = [...f.getAll("docCodes").map(String), ...list(f, "requiredDocs")];
+  const rules = f.has("route")
+    ? {
+        route: route === "fast_track" || route === "structured" ? route : null,
+        min_trading_months: tradingMonths,
+        min_monthly_turnover: turnover,
+        max_rd_count: rdMax,
+        statement_months: stmtMonths,
+        security_required: security === "yes" ? true : security === "no" ? false : null,
+        turnaround_days: turnaround,
+        criteria_confirmed: f.get("criteriaConfirmed") !== null,
+      }
+    : {};
+
   const row = {
     name,
     kind: text(f, "kind") || null,
@@ -47,7 +77,8 @@ export async function saveFunder(_prev: FormState, f: FormData): Promise<FormSta
     max_amount: maxAmount,
     min_readiness_score: score,
     tests_hardest: text(f, "testsHardest") || null,
-    required_docs: list(f, "requiredDocs"),
+    required_docs: f.has("route") ? docs : list(f, "requiredDocs"),
+    ...rules,
     contact_name: text(f, "contactName") || null,
     contact_email: text(f, "contactEmail") || null,
     contact_phone: text(f, "contactPhone") || null,
@@ -75,7 +106,8 @@ export async function saveFunder(_prev: FormState, f: FormData): Promise<FormSta
 }
 
 function friendly(message: string) {
-  return message.includes("funders_org_name_uq")
-    ? "A funder with that name is already on the panel."
-    : `Couldn't save the funder: ${message}`;
+  if (message.includes("funders_org_name_uq")) return "A funder with that name is already on the panel.";
+  if (/route|statement_months|criteria_confirmed/.test(message))
+    return "Run supabase/matching_retainer.sql in Supabase first, then save the matching rules.";
+  return `Couldn't save the funder: ${message}`;
 }

@@ -16,6 +16,9 @@ export function Header() {
           <Link href="/" className="rounded-md px-3 py-2 text-mist hover:bg-navy-2 hover:text-white">
             Pipeline
           </Link>
+          <Link href="/dashboard" className="rounded-md px-3 py-2 text-mist hover:bg-navy-2 hover:text-white">
+            Dashboard
+          </Link>
           <span className="px-3 py-2 text-mist" title="Coming in a later phase">Clients</span>
           <Link href="/funders" className="rounded-md px-3 py-2 text-mist hover:bg-navy-2 hover:text-white">
             Funders

@@ -165,6 +165,89 @@ locks it. **Mark as sent** records the date and, if a panel funder is chosen, a 
 the deal. **New version from this one** starts a fresh draft, e.g. for another lender. Approvers
 (or admins) change the prime rate in the side panel after each MPC meeting.
 
+## Dashboard (one-off)
+
+Run **`supabase/dashboard.sql`** in the SQL Editor (after `transaction_summary.sql`). It adds a
+closed date to deals (stamped automatically when a deal is funded, declined or withdrawn, and
+backfilled for deals already closed) and the stage odds used for expected fees: Lead 10%,
+Intake 20%, Due Diligence 40%, Credit Committee 60%, Lender Placement 80%.
+
+**Dashboard** sits next to Pipeline in the top bar. It's the Streamlit Deal Lifecycle Dashboard,
+reading live from the Deal Suite instead of an uploaded workbook, with revenue added:
+
+- Filters: period (year to date, quarter, 12 months, all time), deal lead, product
+- Headline figures: live pipeline, expected fees (open fee lines × stage odds), capital raised and
+  win rate, fees invoiced / paid / unpaid, screening SLA breaches (a deal still in Lead more than 7
+  days after it was opened), exceptions
+- Pipeline by stage (tap a stage to list its deals), fees by month, capital raised by month
+- Exceptions, ranked: SLA breaches, idle deals (no stage move in 30 days), deals in Due Diligence or
+  later with no mandate, and the revenue leakage alerts (not invoiced, overdue, exclusivity ending,
+  in tail)
+- Deal register with status filters, funder results, and a team view by deal lead
+- **Download report**: the same figures on the ScaleForce letterhead, A4 landscape with page
+  numbers (print to PDF from Chrome or Edge). **Deal register (CSV)** for Excel.
+
+## Funder matching and readiness retainers (one-off)
+
+Run **`supabase/matching_retainer.sql`** in the SQL Editor (after `dashboard.sql`).
+
+**Matching.** Each funder is on the **fast track** (decides mainly on bank statements, e.g.
+Merchant Capital up to R5m: submit quickly, success fee only) or the **structured** route (banks
+and institutions that need financials, security and structuring: billable readiness work). On
+the deal file, **Funder match** runs every funder's checks (product, ticket, months trading,
+monthly turnover, returned debits, months of statements, security, readiness score) against the
+Fact Sheet, readiness answers and documents on file, lists the documents each funder still needs,
+and recommends a route. Unknowns show as "to confirm", never as a fail.
+
+The SQL seeds the panel with **starting assumptions** (route, ticket sizes, documents), marked
+"Rules assumed" on the Funders page until someone ticks "confirmed" on the funder. Edit them on
+each funder's page under *Matching rules*.
+
+**Retainer.** For structured deals, the **Readiness retainer** card suggests hours from the
+readiness gap list (ScaleForce hours spread over the time to readiness, at least 3 months), and
+proposes a monthly bank of billable hours at R1,450 an hour plus 10% admin, paid in advance:
+
+- unused hours roll over for one month, then lapse
+- time beyond the bank is overage, billed monthly up to a cap; above the cap needs approval
+- retainer fees paid are credited against the success fee, capped at 15% of the success fee
+- log time per gap; the hour bank, effective hourly rate and each month's billing show on the card
+- **Bill** adds the month's retainer or overage to the deal's invoices (each month only once);
+  mark them invoiced and paid as usual. The dashboard flags months and overage not yet billed.
+
+The retainer terms are commercial suggestions: have the engagement-letter wording checked.
+
+## Documents checklist and verification pack (one-off)
+
+Run **`supabase/checklist.sql`** in the SQL Editor (after `matching_retainer.sql`).
+
+**Documents checklist** on the deal file: the standard list for banks and investment funding
+companies, plus extra items by deal type.
+
+- **Standard:** financial statements (three years, one line each), management accounts (if the
+  latest statements are over six months old), debtors' and creditors' age analysis (three months),
+  business bank statements (six months, ticked month by month), business profile, material
+  contracts, sureties' personal balance sheets (one per surety), asset or property valuations.
+- **Property finance:** title deed, offer to purchase or sale agreement, leases and rental schedule.
+- **Acquisition or buy-out:** sale agreement or heads of terms, target financials, business
+  valuation, funding structure.
+- **Term finance:** cash flow projections.
+
+It starts automatically when a deal moves into **Due Diligence**, or with **Start checklist**.
+Each item is outstanding, requested, received, checked (records who) or not applicable (needs a
+reason); files upload straight onto the item. **Copy outstanding list** gives an email-ready
+list for the client.
+
+**Lender Placement gate:** moving a deal to Lender Placement asks which lender it's being placed
+with. Fast-track lenders need only what they decide on (bank statements); banks and other
+structured lenders need the full checklist. Until everything is in (or marked not applicable)
+the move is blocked; Jaques, Zach or Shaun can override with a reason, which is logged.
+
+**Verification pack** (`/deals/<id>/pack`): a cover page on the letterhead listing every document,
+its status, dates, checker and notes (print to PDF), a zip of all the files numbered in checklist
+order with an index (built in the browser), and **Mark pack as sent**, which records a
+submission to the lender. Funder matching now reads the checklist for documents on file, and the
+dashboard flags documents requested more than 14 days ago and shows "% in" per deal.
+
 ## Run locally
 
 ```bash

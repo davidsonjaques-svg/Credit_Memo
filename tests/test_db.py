@@ -35,6 +35,9 @@ def db():
         c.execute((ROOT / "supabase/phase3.sql").read_text())
         c.execute((ROOT / "supabase/phase5.sql").read_text())
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())
+        c.execute((ROOT / "supabase/dashboard.sql").read_text())
+        c.execute((ROOT / "supabase/matching_retainer.sql").read_text())
+        c.execute((ROOT / "supabase/checklist.sql").read_text())
     os.environ["DATABASE_URL"] = URL
     import streamlit as st
     st.cache_data.clear(); st.cache_resource.clear()
@@ -505,3 +508,88 @@ def test_transaction_summary_approve_and_send(db):
     assert log == ["summary.approved", "summary.sent"]
     with psycopg.connect(URL, autocommit=True) as c:
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())    # re-run safe
+
+
+def test_dashboard_closed_on_and_odds(db):
+    """Closing a deal stamps closed_on; reopening clears it; stage odds default as agreed."""
+    import psycopg
+    deal_id = db.create_deal("Dashboard Test (Pty) Ltd", 1_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        assert c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0] is None
+        c.execute("update deals set stage='Closed', outcome='Funded' where id=%s", (deal_id,))
+        first = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        c.execute("update deals set closed_on='2026-10-31' where id=%s", (deal_id,))
+        c.execute("update deals set notes='x' where id=%s", (deal_id,))
+        kept = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        c.execute("update deals set outcome='In Progress' where id=%s", (deal_id,))
+        reopened = c.execute("select closed_on from deals where id=%s", (deal_id,)).fetchone()[0]
+        odds = c.execute("select stage_odds from org_settings limit 1").fetchone()[0]
+        c.execute((ROOT / "supabase/dashboard.sql").read_text())   # re-run safe
+    import datetime as dt
+    assert first == dt.date.today() and str(kept) == "2026-10-31" and reopened is None
+    assert odds == {"Lead": 10, "Intake": 20, "Due Diligence": 40, "Credit Committee": 60, "Lender Placement": 80}
+
+
+def test_matching_rules_and_retainer(db):
+    """Funder routes seeded as assumptions; one open retainer per deal; one retainer invoice per month."""
+    import psycopg
+    deal_id = db.create_deal("Retainer Test (Pty) Ltd", 12_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        org = c.execute("select org_id from deals where id=%s", (deal_id,)).fetchone()[0]
+        mc = c.execute("select route, max_amount, required_docs, criteria_confirmed from funders where org_id=%s and name='Merchant Capital'", (org,)).fetchone()
+        bpl = c.execute("select route, min_amount, max_amount, security_required from funders where org_id=%s and name='Business Partners Limited'", (org,)).fetchone()
+        c.execute("insert into retainers (org_id, deal_id, hours_per_month) values (%s, %s, 20)", (org, deal_id))
+        try:
+            c.execute("insert into retainers (org_id, deal_id, hours_per_month) values (%s, %s, 10)", (org, deal_id))
+            raise AssertionError("second open retainer should fail")
+        except psycopg.errors.UniqueViolation:
+            pass
+        try:
+            c.execute("update retainers set status='active' where deal_id=%s", (deal_id,))
+            raise AssertionError("active retainer needs a start date")
+        except psycopg.errors.CheckViolation:
+            pass
+        r = c.execute("update retainers set status='active', start_on='2026-12-01' where deal_id=%s returning id, hourly_rate, admin_pct, success_credit_pct, rollover_months", (deal_id,)).fetchone()
+        c.execute("insert into fees (org_id, deal_id, kind, description, amount, period_month) values (%s, %s, 'retainer', 'Retainer Dec 2026', 32000, '2026-12-01')", (org, deal_id))
+        try:
+            c.execute("insert into fees (org_id, deal_id, kind, description, amount, period_month) values (%s, %s, 'retainer', 'again', 32000, '2026-12-01')", (org, deal_id))
+            raise AssertionError("second retainer line for the same month should fail")
+        except psycopg.errors.UniqueViolation:
+            pass
+        c.execute("insert into time_entries (org_id, deal_id, retainer_id, hours, description, gap_code) values (%s, %s, %s, 3.5, 'Rebuilt management accounts', 'GAP-MGMT-STALE')", (org, deal_id, r[0]))
+        audit = c.execute("select count(*) from activity_log where deal_id=%s and action like 'retainers.%%'", (deal_id,)).fetchone()[0]
+        c.execute((ROOT / "supabase/matching_retainer.sql").read_text())   # re-run safe
+    assert mc[0] == "fast_track" and float(mc[1]) == 5_000_000 and mc[2] == ["bank_statements"] and mc[3] is False
+    assert bpl[0] == "structured" and float(bpl[1]) == 500_000 and float(bpl[2]) == 50_000_000 and bpl[3] is True
+    assert float(r[1]) == 1450 and float(r[2]) == 0.10 and float(r[3]) == 15 and r[4] == 1
+    assert audit == 2
+
+
+def test_documents_checklist(db):
+    """Checklist starts on Due Diligence with the right groups; N/A needs a reason; adding groups is idempotent."""
+    import psycopg
+    deal_id = db.create_deal("Checklist Test (Pty) Ltd", 25_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        c.execute("update deals set product='Property finance' where id=%s", (deal_id,))
+        assert c.execute("select count(*) from doc_checklist_items where deal_id=%s", (deal_id,)).fetchone()[0] == 0
+        c.execute("update deals set stage='Due Diligence' where id=%s", (deal_id,))
+        rows = c.execute("select template_code, period_label, product_group from doc_checklist_items where deal_id=%s order by sort", (deal_id,)).fetchall()
+        groups = c.execute("select checklist_groups_for('Acquisition finance'), checklist_groups_for('Term loan'), checklist_groups_for('Overdraft')").fetchone()
+        added = c.execute("select start_doc_checklist(%s, array['acquisition'])", (deal_id,)).fetchone()[0]
+        again = c.execute("select start_doc_checklist(%s, null)", (deal_id,)).fetchone()[0]
+        item = c.execute("select id from doc_checklist_items where deal_id=%s and template_code='contracts'", (deal_id,)).fetchone()[0]
+        try:
+            c.execute("update doc_checklist_items set status='na' where id=%s", (item,))
+            raise AssertionError("N/A without a reason should fail")
+        except psycopg.errors.CheckViolation:
+            pass
+        c.execute("update doc_checklist_items set status='na', na_reason='No material contracts' where id=%s", (item,))
+        audit = c.execute("select count(*) from activity_log where deal_id=%s and action in ('checklist.started', 'doc_checklist_items.update')", (deal_id,)).fetchone()[0]
+        c.execute((ROOT / "supabase/checklist.sql").read_text())   # re-run safe
+    codes = [r[0] for r in rows]
+    assert codes[:3] == ["afs", "afs", "afs"] and [r[1] for r in rows[:3]] == ["Latest year", "Prior year", "Two years prior"]
+    assert {"bank_statements", "surety_bs", "valuation", "title_deed", "otp", "leases"} <= set(codes)
+    assert "sale_agreement" not in codes and "projections" not in codes
+    assert len(rows) == 13 and added == 4 and again == 0
+    assert groups == (["standard", "acquisition"], ["standard", "term"], ["standard"])
+    assert audit == 3
