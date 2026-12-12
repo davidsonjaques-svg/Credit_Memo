@@ -312,8 +312,8 @@ export function DashboardView({ source, todayIso }: { source: DashboardSource; t
             <table className="w-full min-w-[900px] border-collapse text-sm">
               <thead>
                 <tr className="bg-navy text-left text-xs text-white">
-                  {["Deal", "Client", "Product", "Amount", "Stage", "Lead", "Age", "In stage", "Screening", "Readiness", "Mandate", "Expected fee"].map((h, i) => (
-                    <th key={h} className={`px-2 py-2 font-semibold ${i === 3 || i >= 6 ? "text-right" : ""} ${i === 8 || i === 10 ? "text-left" : ""}`}>
+                  {["Deal", "Client", "Product", "Amount", "Stage", "Lead", "Age", "In stage", "Screening", "Readiness", "Docs", "Mandate", "Expected fee"].map((h, i) => (
+                    <th key={h} className={`px-2 py-2 font-semibold ${i === 3 || i >= 6 ? "text-right" : ""} ${i === 8 || i === 11 ? "text-left" : ""}`}>
                       {h}
                     </th>
                   ))}
@@ -340,13 +340,14 @@ export function DashboardView({ source, todayIso }: { source: DashboardSource; t
                       {r.sla === "Breach" ? <Pill tone="bad">Breach</Pill> : r.sla === "On track" ? <Pill tone="ok">On track</Pill> : <span className="text-xs text-muted">{r.sla}</span>}
                     </td>
                     <td className="px-2 py-2 text-right font-mono">{r.readiness ?? "–"}</td>
+                    <td className={`px-2 py-2 text-right font-mono ${r.docsIn !== null && r.docsIn < 1 ? "text-warn" : ""}`}>{r.docsIn === null ? "–" : `${Math.round(r.docsIn * 100)}%`}</td>
                     <td className="px-2 py-2">{r.hasMandate ? <span className="text-xs text-ok">Signed</span> : <span className="text-xs text-warn">None</span>}</td>
                     <td className="px-2 py-2 text-right font-mono">{r.feeExpected ? rShort(r.feeExpected) : "–"}</td>
                   </tr>
                 ))}
                 {!rows.length ? (
                   <tr>
-                    <td colSpan={12} className="px-2 py-4 text-center text-muted">
+                    <td colSpan={13} className="px-2 py-4 text-center text-muted">
                       No deals match.
                     </td>
                   </tr>

@@ -72,7 +72,9 @@ export type DashData = {
   alerts: DashAlert[];
   odds: Record<string, number>;
   retainers?: DashRetainer[];
+  docs?: { dealId: string; label: string; status: string; requestedOn: string | null; required: boolean }[];
 };
+export const DOCS_CHASE_DAYS = 14; // a requested document still not in after two weeks
 
 export type Period = "ytd" | "qtd" | "12m" | "all";
 export const PERIOD_LABEL: Record<Period, string> = {
@@ -138,6 +140,7 @@ export type RegisterRow = DashDeal & {
   sla: "Breach" | "On track" | "Passed" | "–";
   feeOpen: number;      // unpaid fee lines
   feeExpected: number;  // weighted by stage odds
+  docsIn: number | null; // documents checklist: share received (null = not started)
 };
 
 export function buildDashboard(data: DashData, f: Filters, today: Date = new Date()) {
@@ -167,7 +170,9 @@ export function buildDashboard(data: DashData, f: Filters, today: Date = new Dat
           ? "Breach"
           : "On track";
     const feeOpen = openFee.get(d.id) ?? 0;
-    return { ...d, age, daysInStage, sla, feeOpen, feeExpected: live ? (feeOpen * (odds[d.stage] ?? 0)) / 100 : 0 };
+    const docs = (data.docs ?? []).filter((x) => x.dealId === d.id && x.required);
+    const docsIn = docs.length ? docs.filter((x) => ["received", "checked", "na"].includes(x.status)).length / docs.length : null;
+    return { ...d, age, daysInStage, sla, feeOpen, feeExpected: live ? (feeOpen * (odds[d.stage] ?? 0)) / 100 : 0, docsIn };
   });
   const live = register.filter((d) => d.outcome === "In Progress");
 
@@ -242,6 +247,24 @@ export function buildDashboard(data: DashData, f: Filters, today: Date = new Dat
       days: a.since ? Math.max(0, daysBetween(toDate(a.since), today)) : 0,
     });
   }
+  // Documents requested from the client and still not in after two weeks
+  for (const d of live) {
+    const late = (data.docs ?? []).filter(
+      (x) => x.dealId === d.id && x.required && x.status === "requested" && x.requestedOn && daysBetween(toDate(x.requestedOn), today) > DOCS_CHASE_DAYS,
+    );
+    if (!late.length) continue;
+    const oldest = Math.max(...late.map((x) => daysBetween(toDate(x.requestedOn!), today)));
+    ex.push({
+      severity: d.stage === "Credit Committee" || d.stage === "Due Diligence" ? "high" : "medium",
+      kind: "Documents outstanding",
+      dealId: d.id,
+      ref: d.ref,
+      client: d.client,
+      detail: `${late.length} requested ${late.length === 1 ? "document" : "documents"} not in after ${DOCS_CHASE_DAYS} days (oldest ${oldest} days): ${late.slice(0, 3).map((x) => x.label).join("; ")}${late.length > 3 ? "…" : ""}`,
+      days: oldest - DOCS_CHASE_DAYS,
+    });
+  }
+
   // Retainers: months not billed, overage not billed
   const todayIso = ymd(today);
   for (const rt of data.retainers ?? []) {
@@ -333,12 +356,12 @@ export function buildDashboard(data: DashData, f: Filters, today: Date = new Dat
 export type Dashboard = ReturnType<typeof buildDashboard>;
 
 export function registerCsv(rows: RegisterRow[]): string {
-  const head = ["Deal", "Client", "Product", "Amount (R)", "Stage", "Outcome", "Deal lead", "Age (days)", "Days in stage", "Screening SLA", "Readiness", "Mandate", "Open fees (R)", "Expected fees (R)", "Closed on"];
+  const head = ["Deal", "Client", "Product", "Amount (R)", "Stage", "Outcome", "Deal lead", "Age (days)", "Days in stage", "Screening SLA", "Readiness", "Documents in (%)", "Mandate", "Open fees (R)", "Expected fees (R)", "Closed on"];
   const esc = (v: unknown) => {
     const s = v === null || v === undefined ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  return [head, ...rows.map((r) => [r.ref, r.client, r.product, Math.round(r.amount), r.stage, r.outcome, r.owner, r.age, r.daysInStage, r.sla, r.readiness, r.hasMandate ? "Signed" : "None", Math.round(r.feeOpen), Math.round(r.feeExpected), r.closedOn])]
+  return [head, ...rows.map((r) => [r.ref, r.client, r.product, Math.round(r.amount), r.stage, r.outcome, r.owner, r.age, r.daysInStage, r.sla, r.readiness, r.docsIn === null ? "" : Math.round(r.docsIn * 100), r.hasMandate ? "Signed" : "None", Math.round(r.feeOpen), Math.round(r.feeExpected), r.closedOn])]
     .map((row) => row.map(esc).join(","))
     .join("\n");
 }

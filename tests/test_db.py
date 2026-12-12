@@ -37,6 +37,7 @@ def db():
         c.execute((ROOT / "supabase/transaction_summary.sql").read_text())
         c.execute((ROOT / "supabase/dashboard.sql").read_text())
         c.execute((ROOT / "supabase/matching_retainer.sql").read_text())
+        c.execute((ROOT / "supabase/checklist.sql").read_text())
     os.environ["DATABASE_URL"] = URL
     import streamlit as st
     st.cache_data.clear(); st.cache_resource.clear()
@@ -562,3 +563,33 @@ def test_matching_rules_and_retainer(db):
     assert bpl[0] == "structured" and float(bpl[1]) == 500_000 and float(bpl[2]) == 50_000_000 and bpl[3] is True
     assert float(r[1]) == 1450 and float(r[2]) == 0.10 and float(r[3]) == 15 and r[4] == 1
     assert audit == 2
+
+
+def test_documents_checklist(db):
+    """Checklist starts on Due Diligence with the right groups; N/A needs a reason; adding groups is idempotent."""
+    import psycopg
+    deal_id = db.create_deal("Checklist Test (Pty) Ltd", 25_000_000)
+    with psycopg.connect(URL, autocommit=True) as c:
+        c.execute("update deals set product='Property finance' where id=%s", (deal_id,))
+        assert c.execute("select count(*) from doc_checklist_items where deal_id=%s", (deal_id,)).fetchone()[0] == 0
+        c.execute("update deals set stage='Due Diligence' where id=%s", (deal_id,))
+        rows = c.execute("select template_code, period_label, product_group from doc_checklist_items where deal_id=%s order by sort", (deal_id,)).fetchall()
+        groups = c.execute("select checklist_groups_for('Acquisition finance'), checklist_groups_for('Term loan'), checklist_groups_for('Overdraft')").fetchone()
+        added = c.execute("select start_doc_checklist(%s, array['acquisition'])", (deal_id,)).fetchone()[0]
+        again = c.execute("select start_doc_checklist(%s, null)", (deal_id,)).fetchone()[0]
+        item = c.execute("select id from doc_checklist_items where deal_id=%s and template_code='contracts'", (deal_id,)).fetchone()[0]
+        try:
+            c.execute("update doc_checklist_items set status='na' where id=%s", (item,))
+            raise AssertionError("N/A without a reason should fail")
+        except psycopg.errors.CheckViolation:
+            pass
+        c.execute("update doc_checklist_items set status='na', na_reason='No material contracts' where id=%s", (item,))
+        audit = c.execute("select count(*) from activity_log where deal_id=%s and action in ('checklist.started', 'doc_checklist_items.update')", (deal_id,)).fetchone()[0]
+        c.execute((ROOT / "supabase/checklist.sql").read_text())   # re-run safe
+    codes = [r[0] for r in rows]
+    assert codes[:3] == ["afs", "afs", "afs"] and [r[1] for r in rows[:3]] == ["Latest year", "Prior year", "Two years prior"]
+    assert {"bank_statements", "surety_bs", "valuation", "title_deed", "otp", "leases"} <= set(codes)
+    assert "sale_agreement" not in codes and "projections" not in codes
+    assert len(rows) == 13 and added == 4 and again == 0
+    assert groups == (["standard", "acquisition"], ["standard", "term"], ["standard"])
+    assert audit == 3

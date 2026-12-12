@@ -12,9 +12,10 @@ import {
 } from "@/components/forms/commercial-forms";
 import { DetailsForm, NoteForm, StageForm } from "@/components/forms/deal-forms";
 import { ReadinessForm } from "@/components/forms/readiness-form";
+import { ChecklistCard } from "@/components/deal/checklist-card";
 import { MatchCard } from "@/components/deal/match-card";
 import { RetainerCard } from "@/components/deal/retainer-card";
-import { matchPanel } from "@/lib/match";
+import { docCode, matchPanel } from "@/lib/match";
 import { OWNER_LABEL, scoreReadiness, type ReadinessConfig } from "@/lib/readiness";
 import {
   STAGES,
@@ -22,6 +23,9 @@ import {
   getDeal,
   getFeeStructures,
   getFunders,
+  getActor,
+  getCanApprove,
+  getChecklist,
   getMatchFacts,
   getMember,
   getReadiness,
@@ -58,15 +62,25 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
   if (!result) notFound();
   const scored =
     readiness.config && readiness.record ? scoreReadiness(readiness.config, readiness.record.answers) : null;
-  const [facts, retainer] = await Promise.all([
-    getMatchFacts(id, {
+  const [checklist, retainer, canApprove, actor] = await Promise.all([getChecklist(id), getRetainer(id), getCanApprove(), getActor()]);
+  const facts = await getMatchFacts(
+    id,
+    {
       product: result.deal.product,
       amount: result.deal.fundingRequired,
       score: readiness.record?.score ?? null,
       answers: (readiness.record?.answers ?? {}) as Record<string, string>,
-    }),
-    getRetainer(id),
-  ]);
+    },
+    checklist.items,
+  );
+  const placedWith = funders.find((f) => f.id === result.deal.funderId) ?? null;
+  const lenderRules = placedWith
+    ? {
+        name: placedWith.name,
+        route: placedWith.route,
+        docCodes: placedWith.requiredDocs.map(docCode).filter((c): c is NonNullable<typeof c> => c !== null),
+      }
+    : null;
   const route = matchPanel(funders, facts, rand).advice.route;
   const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date());
   const successFee = commercials.fees.reduce((s, f) => s + f.amount, 0);
@@ -185,6 +199,16 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
           </Card>
           <ReadinessCard dealId={deal.id} config={readiness.config} record={readiness.record} />
           <MatchCard funders={funders} facts={facts} submitted={new Set(commercials.submissions.map((s) => s.funderId))} />
+          <ChecklistCard
+            dealId={deal.id}
+            orgId={actor?.orgId ?? ""}
+            client={deal.client}
+            product={deal.product}
+            data={checklist}
+            lender={lenderRules}
+            todayIso={todayIso}
+            canEdit={member.role !== "viewer"}
+          />
           <MandateCard
             dealId={deal.id}
             mandate={commercials.mandate}
@@ -205,7 +229,14 @@ async function DealFile({ params }: { params: Promise<{ id: string }> }) {
           <SubmissionsCard dealId={deal.id} submissions={commercials.submissions} funders={funderOptions} />
           <Card className="flex flex-col gap-4">
             <h2 className="text-base font-semibold">Move the deal</h2>
-            <StageForm dealId={deal.id} stage={deal.stage} outcome={deal.outcome} />
+            <StageForm
+              dealId={deal.id}
+              stage={deal.stage}
+              outcome={deal.outcome}
+              lenders={funderOptions}
+              currentLender={deal.funderId}
+              canOverride={canApprove}
+            />
           </Card>
           <Card className="flex flex-col gap-4">
             <h2 className="text-base font-semibold">Add a note</h2>

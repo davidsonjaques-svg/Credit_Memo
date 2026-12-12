@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { OUTCOMES, STAGES, type Outcome, type Stage } from "@/lib/constants";
-import { getActor } from "@/lib/data";
+import { getActor, getMember } from "@/lib/data";
 import { resolveFunder } from "@/lib/funder-resolve";
 import { createClient } from "@/lib/supabase/server";
 
@@ -125,8 +125,16 @@ export async function moveStage(_prev: FormState, f: FormData): Promise<FormStat
     return { error: null, ok: "Nothing to change: the deal is already there." };
   }
 
+  // Lender Placement: everything the chosen lender needs must be in
+  const patch: Record<string, unknown> = { stage, outcome };
+  if (stage === "Lender Placement" && before.stage !== "Lender Placement") {
+    const gate = await placementGate(supabase, f, dealId, actor.orgId);
+    if (gate.error) return { error: gate.error, ok: null };
+    if (gate.funderId) patch.funder_id = gate.funderId;
+  }
+
   // The stage-history trigger records the move, who made it and when
-  const { error } = await supabase.from("deals").update({ stage, outcome }).eq("id", dealId);
+  const { error } = await supabase.from("deals").update(patch).eq("id", dealId);
   if (error) return { error: `Couldn't move the deal: ${error.message}`, ok: null };
 
   if (before.outcome !== outcome) {
@@ -138,6 +146,77 @@ export async function moveStage(_prev: FormState, f: FormData): Promise<FormStat
   revalidatePath(`/deals/${dealId}`);
   revalidatePath("/");
   return { error: null, ok: stage === "Closed" ? `Closed as ${outcome}.` : `Moved to ${stage}.` };
+}
+
+/**
+ * The documents gate before Lender Placement. Fast-track lenders need only the
+ * documents they decide on; banks and other structured lenders need the full
+ * checklist. Approvers can override with a reason, which is logged.
+ */
+async function placementGate(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  f: FormData,
+  dealId: string,
+  orgId: string,
+): Promise<{ error: string | null; funderId: string | null }> {
+  const funderId = text(f, "funderId");
+  if (!funderId) return { error: "Choose the lender you're placing the deal with.", funderId: null };
+
+  const items = await supabase
+    .from("doc_checklist_items")
+    .select("label, period_label, required, status, doc_code")
+    .eq("deal_id", dealId);
+  if (items.error) return { error: null, funderId }; // checklist.sql not run yet: no gate
+
+  let funder = await supabase.from("funders").select("name, route, required_docs").eq("id", funderId).maybeSingle();
+  if (funder.error) funder = await supabase.from("funders").select("name, required_docs").eq("id", funderId).maybeSingle();
+  if (!funder.data) return { error: "That lender isn't on the panel.", funderId: null };
+  const { docCode } = await import("@/lib/match");
+  const { placementCheck, itemName } = await import("@/lib/checklist");
+  const fd = funder.data as { name: string; route?: "fast_track" | "structured" | null; required_docs: string[] | null };
+  const lender = {
+    name: fd.name,
+    route: fd.route ?? null,
+    docCodes: (fd.required_docs ?? []).map(docCode).filter((c): c is NonNullable<typeof c> => c !== null),
+  };
+  const check = placementCheck(
+    (items.data ?? []).map((i) => ({
+      label: i.label,
+      periodLabel: i.period_label,
+      required: i.required,
+      status: i.status,
+      docCode: i.doc_code,
+    })) as unknown as Parameters<typeof placementCheck>[0],
+    lender,
+  );
+  if (check.ready) return { error: null, funderId };
+
+  const reason = text(f, "overrideReason");
+  if (f.get("override") !== null) {
+    const { member } = await getMember();
+    const { data: me } = member
+      ? await supabase.from("members").select("can_approve").eq("id", member.id).maybeSingle()
+      : { data: null };
+    if (!me?.can_approve) return { error: "Only Jaques, Zach or Shaun can override the documents check.", funderId: null };
+    if (!reason) return { error: "Give a reason for overriding the documents check.", funderId: null };
+    await supabase.from("activity_log").insert({
+      org_id: orgId,
+      deal_id: dealId,
+      action: "deal.placement_override",
+      detail: { funder: lender.name, outstanding: check.outstanding.map((i) => itemName(i)), reason },
+    });
+    return { error: null, funderId };
+  }
+
+  if (!check.needed.length) {
+    return { error: "Start the documents checklist on the deal file before placing it with a lender.", funderId: null };
+  }
+  const list = check.outstanding.slice(0, 5).map((i) => itemName(i)).join("; ");
+  const more = check.outstanding.length > 5 ? ` and ${check.outstanding.length - 5} more` : "";
+  return {
+    error: `${check.done} of ${check.needed.length} documents are in for ${lender.name}. Still outstanding: ${list}${more}.`,
+    funderId: null,
+  };
 }
 
 // ── Edit details ────────────────────────────────────────────────────────────

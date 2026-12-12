@@ -213,6 +213,12 @@ function describe(action: string, detail: Record<string, unknown> | null): strin
       const fields = Array.isArray(d.fields) ? (d.fields as string[]).join(", ") : "";
       return fields ? `Details updated: ${fields}` : "Details updated";
     }
+    case "checklist.started":
+      return `Documents checklist: ${d.items} ${Number(d.items) === 1 ? "document" : "documents"} added`;
+    case "pack.sent":
+      return `Verification pack sent (${d.files} ${Number(d.files) === 1 ? "file" : "files"})`;
+    case "deal.placement_override":
+      return `Lender Placement with documents outstanding (override): ${d.reason}`;
     case "summary.drafted":
       return "Transaction Summary drafted with Claude";
     case "summary.approved":
@@ -923,11 +929,12 @@ export async function getDashboardSource(): Promise<DashboardSource> {
     supabase.from("members").select("id, full_name").eq("active", true).order("full_name"),
   ]);
 
-  // Retainers (matching_retainer.sql); none until it has been run
-  const [rets, times, retFees] = await Promise.all([
+  // Retainers (matching_retainer.sql) and documents (checklist.sql); none until they have been run
+  const [rets, times, retFees, docItems] = await Promise.all([
     supabase.from("retainers").select("id, deal_id, status, hours_per_month, hourly_rate, admin_pct, min_term_months, rollover_months, overage_cap_hours, success_credit_pct, start_on, end_on").eq("status", "active"),
     supabase.from("time_entries").select("deal_id, worked_on, hours, billable"),
     supabase.from("fees").select("deal_id, kind, period_month").in("kind", ["retainer", "overage"]),
+    supabase.from("doc_checklist_items").select("deal_id, label, period_label, status, requested_on, required"),
   ]);
   const retainers = rets.error
     ? []
@@ -985,6 +992,15 @@ export async function getDashboardSource(): Promise<DashboardSource> {
       deals,
       fees: (fees.data ?? []).map((x) => ({ dealId: x.deal_id, amount: num(x.amount) ?? 0, invoicedOn: x.invoiced_on, paidOn: x.paid_on, kind: x.kind as string })),
       retainers,
+      docs: docItems.error
+        ? []
+        : (docItems.data ?? []).map((x) => ({
+            dealId: x.deal_id as string,
+            label: x.period_label ? `${x.label} (${x.period_label})` : (x.label as string),
+            status: x.status as string,
+            requestedOn: x.requested_on as string | null,
+            required: Boolean(x.required),
+          })),
       submissions: (subs.data ?? []).map((s) => ({
         dealId: s.deal_id,
         funder: one(s.funders)?.name ?? "Unknown funder",
@@ -1005,7 +1021,11 @@ export async function getDashboardSource(): Promise<DashboardSource> {
 
 // ── Funder matching facts ──────────────────────────────────────────────────
 /** What the Deal Suite knows about a deal for matching: Fact Sheet, documents, readiness. */
-export async function getMatchFacts(dealId: string, base: { product: string | null; amount: number; score: number | null; answers: Record<string, string> }) {
+export async function getMatchFacts(
+  dealId: string,
+  base: { product: string | null; amount: number; score: number | null; answers: Record<string, string> },
+  checklist: import("@/lib/checklist").ChecklistItem[] = [],
+) {
   type DocCode = import("@/lib/match").DocCode;
   const supabase = await createClient();
   const [sheet, docs, periods] = await Promise.all([
@@ -1040,6 +1060,14 @@ export async function getMatchFacts(dealId: string, base: { product: string | nu
     bbbee: named(/bbbee|b-bbee|bee cert|affidavit/) ? "yes" : fromAnswer("5.4"),
     rental_schedule: named(/rent|lease schedule/) ? "yes" : "unknown",
   };
+
+  // The documents checklist is the record of what's in: it overrides the guesses above
+  for (const code of Object.keys(docsEv) as DocCode[]) {
+    const lines = checklist.filter((i) => i.docCode === code && i.required);
+    if (!lines.length) continue;
+    const allIn = lines.every((i) => i.status === "received" || i.status === "checked" || i.status === "na");
+    docsEv[code] = allIn ? "yes" : "no";
+  }
 
   return {
     product: base.product,
@@ -1126,4 +1154,69 @@ export async function getRetainer(dealId: string): Promise<RetainerData> {
       paidOn: f.paid_on,
     })),
   };
+}
+
+// ── Documents checklist ────────────────────────────────────────────────────
+export type ChecklistData = {
+  ready: boolean; // false until checklist.sql has been run
+  items: import("@/lib/checklist").ChecklistItem[];
+  documents: (DealDocument & { storagePath: string })[];
+  checkers: Record<string, string>; // member id → name
+};
+
+export async function getChecklist(dealId: string): Promise<ChecklistData> {
+  const supabase = await createClient();
+  const [items, docs, members] = await Promise.all([
+    supabase
+      .from("doc_checklist_items")
+      .select("id, template_code, product_group, label, hint, period_label, months_required, months_received, doc_code, doc_type, required, sort, status, requested_on, received_on, checked_by, checked_at, na_reason, note, document_ids")
+      .eq("deal_id", dealId)
+      .order("sort")
+      .order("created_at"),
+    supabase.from("documents").select("id, doc_type, file_name, uploaded_at, extraction, storage_path").eq("deal_id", dealId).order("uploaded_at", { ascending: false }),
+    supabase.from("members").select("id, full_name"),
+  ]);
+  if (items.error) return { ready: false, items: [], documents: [], checkers: {} };
+  return {
+    ready: true,
+    items: (items.data ?? []).map((i) => ({
+      id: i.id,
+      templateCode: i.template_code,
+      group: i.product_group,
+      label: i.label,
+      hint: i.hint,
+      periodLabel: i.period_label,
+      monthsRequired: i.months_required,
+      monthsReceived: i.months_received ?? [],
+      docCode: i.doc_code,
+      docType: i.doc_type,
+      required: i.required,
+      status: i.status,
+      requestedOn: i.requested_on,
+      receivedOn: i.received_on,
+      checkedBy: i.checked_by,
+      checkedAt: i.checked_at,
+      naReason: i.na_reason,
+      note: i.note,
+      documentIds: i.document_ids ?? [],
+    })),
+    documents: (docs.data ?? []).map((d) => ({
+      id: d.id,
+      docType: d.doc_type,
+      fileName: d.file_name,
+      uploadedAt: d.uploaded_at,
+      read: d.extraction !== null,
+      storagePath: d.storage_path,
+    })),
+    checkers: Object.fromEntries((members.data ?? []).map((m) => [m.id, m.full_name])),
+  };
+}
+
+/** Whether the signed-in member can approve (Jaques, Zach, Shaun). False until transaction_summary.sql has run. */
+export async function getCanApprove(): Promise<boolean> {
+  const { member } = await getMember();
+  if (!member) return false;
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("members").select("can_approve").eq("id", member.id).maybeSingle();
+  return !error && Boolean(data?.can_approve);
 }

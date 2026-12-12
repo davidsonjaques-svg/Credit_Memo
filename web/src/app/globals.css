@@ -167,3 +167,26 @@ body {
 .dr-warn { color: #8a5a00; font-weight: 700; }
 .dr-ok { color: #2e7d32; font-weight: 700; }
 .dr-foot { margin-top: 5mm; padding-top: 2mm; border-top: 1px solid #e2ded3; font-size: 7pt; color: #5b6474; }
+
+/* ── Verification pack cover: A4 portrait on the letterhead ──────────────── */
+.pack-doc { width: 210mm; min-height: 297mm; box-sizing: border-box; margin: 0 auto; padding: 14mm 15mm; background: #fff; color: #0a1628; font-size: 8.6pt; line-height: 1.45; box-shadow: 0 1px 3px rgba(10,22,40,.12); }
+.pack-doc .dr-table { table-layout: fixed; }
+.pack-doc .dr-table td, .pack-doc .dr-table th { font-size: 8pt; overflow-wrap: anywhere; }
+.pack-meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; border-top: 1px solid #e2ded3; border-bottom: 1px solid #e2ded3; padding: 2.2mm 0; margin: 3mm 0; }
+.pack-meta dt { font-size: 7.4pt; color: #5b6474; }
+.pack-meta dd { font-weight: 700; }
+.pack-status { padding: 2.5mm 3mm; border-radius: 3px; font-weight: 700; margin-bottom: 1mm; }
+.pack-ok { background: #e7f3ea; color: #2e7d32; }
+.pack-warn { background: #fdf1dc; color: #8a5a00; }
+.pack-muted { color: #5b6474; font-size: 7.4pt; }
+@media print {
+  @page packpage {
+    size: A4; margin: 12mm 12mm 16mm;
+    @bottom-center {
+      content: "ScaleForce Capital (Pty) Ltd | Reg. No. 2026/394492/07 | Johannesburg, South Africa  ·  Private & Confidential | Page " counter(page) " of " counter(pages);
+      font-size: 7pt; color: #5b6474;
+    }
+  }
+  .pack-doc { page: packpage; width: auto; min-height: 0; padding: 0; box-shadow: none; }
+  .pack-doc * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

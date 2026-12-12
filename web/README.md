@@ -216,6 +216,38 @@ proposes a monthly bank of billable hours at R1,450 an hour plus 10% admin, paid
 
 The retainer terms are commercial suggestions: have the engagement-letter wording checked.
 
+## Documents checklist and verification pack (one-off)
+
+Run **`supabase/checklist.sql`** in the SQL Editor (after `matching_retainer.sql`).
+
+**Documents checklist** on the deal file: the standard list for banks and investment funding
+companies, plus extra items by deal type.
+
+- **Standard:** financial statements (three years, one line each), management accounts (if the
+  latest statements are over six months old), debtors' and creditors' age analysis (three months),
+  business bank statements (six months, ticked month by month), business profile, material
+  contracts, sureties' personal balance sheets (one per surety), asset or property valuations.
+- **Property finance:** title deed, offer to purchase or sale agreement, leases and rental schedule.
+- **Acquisition or buy-out:** sale agreement or heads of terms, target financials, business
+  valuation, funding structure.
+- **Term finance:** cash flow projections.
+
+It starts automatically when a deal moves into **Due Diligence**, or with **Start checklist**.
+Each item is outstanding, requested, received, checked (records who) or not applicable (needs a
+reason); files upload straight onto the item. **Copy outstanding list** gives an email-ready
+list for the client.
+
+**Lender Placement gate:** moving a deal to Lender Placement asks which lender it's being placed
+with. Fast-track lenders need only what they decide on (bank statements); banks and other
+structured lenders need the full checklist. Until everything is in (or marked not applicable)
+the move is blocked; Jaques, Zach or Shaun can override with a reason, which is logged.
+
+**Verification pack** (`/deals/<id>/pack`): a cover page on the letterhead listing every document,
+its status, dates, checker and notes (print to PDF), a zip of all the files numbered in checklist
+order with an index (built in the browser), and **Mark pack as sent**, which records a
+submission to the lender. Funder matching now reads the checklist for documents on file, and the
+dashboard flags documents requested more than 14 days ago and shows "% in" per deal.
+
 ## Run locally
 
 ```bash

@@ -111,13 +111,21 @@ export function StageForm({
   dealId,
   stage,
   outcome,
+  lenders = [],
+  currentLender = null,
+  canOverride = false,
 }: {
   dealId: string;
   stage: Stage;
   outcome: string;
+  lenders?: { id: string; label: string }[];
+  currentLender?: string | null;
+  canOverride?: boolean;
 }) {
   const [state, action] = useActionState(moveStage, initial);
   const [picked, setPicked] = useState<string>(stage);
+  const [override, setOverride] = useState(false);
+  const placing = picked === "Lender Placement" && stage !== "Lender Placement";
 
   return (
     <form action={action} className="flex flex-col gap-4">
@@ -139,7 +147,28 @@ export function StageForm({
             </Select>
           </Field>
         ) : null}
+        {placing ? (
+          <Field label="Placing with" hint="The documents checklist is checked against what this lender needs">
+            <Select name="funderId" defaultValue={currentLender ?? ""}>
+              <option value="">Choose the lender</option>
+              {lenders.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
       </div>
+      {placing && canOverride ? (
+        <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="override" checked={override} onChange={(e) => setOverride(e.target.checked)} className="h-4 w-4 accent-[#0a1628]" />
+            Override the documents check (approvers only; logged)
+          </label>
+          {override ? <Input name="overrideReason" placeholder="Why it can go with documents outstanding" /> : null}
+        </div>
+      ) : null}
       <FormMessage error={state.error} ok={state.ok} />
       <div>
         <Submit pendingText="Moving…">Update stage</Submit>
