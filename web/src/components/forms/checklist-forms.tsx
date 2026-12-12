@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useState, useTransition } from "react";
 import {
   addSurety,
   linkDocument,
@@ -168,15 +168,37 @@ export function ChecklistRow({
   canEdit: boolean;
 }) {
   const router = useRouter();
-  const [statusState, statusAction] = useActionState(setItemStatus, initial);
+  const [statusState, setStatusState] = useState<FormState>(initial);
+  const [saving, startSaving] = useTransition();
   const [monthState, monthAction] = useActionState(toggleMonth, initial);
   const [noteState, noteAction] = useActionState(saveItemNote, initial);
   const [unlinkState, unlinkAction] = useActionState(unlinkDocument, initial);
   const [removeState, removeAction] = useActionState(removeItem, initial);
+  // The status select is saved directly, not through a form action: React resets a
+  // form after its action runs, which snapped the select back to its first option.
   const [pending, setPending] = useState<string>(item.status);
+  const [seenStatus, setSeenStatus] = useState<string>(item.status);
+  const [naReason, setNaReason] = useState("");
+  if (seenStatus !== item.status) {
+    setSeenStatus(item.status);
+    setPending(item.status);
+  }
   const [busy, setBusy] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
-  const statusForm = useRef<HTMLFormElement>(null);
+
+  function saveStatus(status: string, reason = "") {
+    const f = new FormData();
+    f.set("dealId", dealId);
+    f.set("id", item.id);
+    f.set("status", status);
+    if (reason) f.set("naReason", reason);
+    startSaving(async () => {
+      const res = await setItemStatus(initial, f);
+      setStatusState(res);
+      if (res.error) setPending(item.status);
+      else router.refresh();
+    });
+  }
 
   const files = item.documentIds
     .map((id) => documents.find((d) => d.id === id))
@@ -271,21 +293,16 @@ export function ChecklistRow({
           </span>
         </div>
         {canEdit ? (
-          <form
-            ref={statusForm}
-            action={statusAction}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <input type="hidden" name="dealId" value={dealId} />
-            <input type="hidden" name="id" value={item.id} />
+          <div className="flex flex-wrap items-center gap-2">
             <select
               name="status"
               aria-label={`Status of ${item.label}${item.periodLabel ? `, ${item.periodLabel}` : ""}`}
               value={pending}
+              disabled={saving}
               onChange={(e) => {
-                setPending(e.target.value);
-                if (e.target.value !== "na")
-                  setTimeout(() => statusForm.current?.requestSubmit(), 0);
+                const next = e.target.value;
+                setPending(next);
+                if (next !== "na") saveStatus(next);
               }}
               className={`${small} font-semibold`}
             >
@@ -299,18 +316,31 @@ export function ChecklistRow({
               <>
                 <Input
                   name="naReason"
+                  value={naReason}
+                  onChange={(e) => setNaReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && naReason.trim()) {
+                      e.preventDefault();
+                      saveStatus("na", naReason.trim());
+                    }
+                  }}
                   placeholder="Why it doesn't apply"
                   className="!h-9 max-w-[220px] text-sm"
                 />
                 <button
-                  type="submit"
-                  className={`${small} bg-navy font-semibold text-white`}
+                  type="button"
+                  disabled={saving || !naReason.trim()}
+                  onClick={() => saveStatus("na", naReason.trim())}
+                  className={`${small} bg-navy font-semibold text-white disabled:opacity-50`}
                 >
                   Save
                 </button>
               </>
             ) : null}
-          </form>
+            {saving ? (
+              <span className="text-xs text-muted">Saving…</span>
+            ) : null}
+          </div>
         ) : (
           <Pill tone={STATUS_TONE[item.status]}>
             {STATUS_LABEL[item.status]}
@@ -376,10 +406,7 @@ export function ChecklistRow({
       ) : null}
 
       {canEdit ? (
-        <details
-          open={!isIn(item)}
-          className="group"
-        >
+        <details open={!isIn(item)} className="group">
           <summary className="cursor-pointer text-xs font-semibold text-slate">
             Files and note
           </summary>
