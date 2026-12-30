@@ -248,6 +248,17 @@ order with an index (built in the browser), and **Mark pack as sent**, which rec
 submission to the lender. Funder matching now reads the checklist for documents on file, and the
 dashboard flags documents requested more than 14 days ago and shows "% in" per deal.
 
+## Client view (one-off)
+
+Run **`supabase/client_portal.sql`** in the SQL Editor (after `checklist.sql`). Each deal file then has a
+**Client view** button: choose what the client sees, write a message, check the preview, and publish. The
+client reads it in a separate app; see `portal/README.md` for its setup and for giving clients access.
+
+- Nothing goes out automatically, and a published update can't be edited, only followed by a new one.
+- An update that names a funder is blocked. A decline stays held back until someone ticks that they have
+  phoned the client.
+- Publishing and access changes are recorded in the deal's audit trail.
+
 ## Run locally
 
 ```bash

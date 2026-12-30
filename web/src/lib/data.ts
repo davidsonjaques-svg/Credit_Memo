@@ -1,4 +1,5 @@
 import "server-only";
+import type { PortalContact, PublishedUpdate } from "@/lib/portal";
 import type { Answer, ReadinessConfig } from "@/lib/readiness";
 import { createClient } from "@/lib/supabase/server";
 
@@ -215,6 +216,12 @@ function describe(action: string, detail: Record<string, unknown> | null): strin
     }
     case "checklist.started":
       return `Documents checklist: ${d.items} ${Number(d.items) === 1 ? "document" : "documents"} added`;
+    case "client_update.published":
+      return `Update ${d.version} published to the client${d.decline_shown ? ", after a call about a funder's decline" : ""}`;
+    case "portal_access.given":
+      return `Client portal access given to ${String(d.name ?? "")}`;
+    case "portal_access.removed":
+      return `Client portal access removed for ${String(d.name ?? "")}`;
     case "pack.sent":
       return `Verification pack sent (${d.files} ${Number(d.files) === 1 ? "file" : "files"})`;
     case "deal.placement_override":
@@ -1219,4 +1226,67 @@ export async function getCanApprove(): Promise<boolean> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("members").select("can_approve").eq("id", member.id).maybeSingle();
   return !error && Boolean(data?.can_approve);
+}
+
+// ── Client portal ───────────────────────────────────────────────────────────
+export type ClientPortalData = {
+  ready: boolean;
+  updates: PublishedUpdate[];
+  contacts: PortalContact[];
+  history: { toStage: string; on: string }[];
+};
+
+export async function getClientPortal(dealId: string): Promise<ClientPortalData> {
+  const supabase = await createClient();
+  // Match people to logins created since the last look
+  const { error: linkError } = await supabase.rpc("link_portal_logins", { p_deal: dealId });
+  if (linkError) return { ready: false, updates: [], contacts: [], history: [] };
+
+  const [updates, access, views, history] = await Promise.all([
+    supabase
+      .from("client_updates")
+      .select("version, title, stage, stage_dates, holder, holder_since, client_due, documents, docs_received, docs_total, message, decline_shown, published_at, members:published_by(full_name)")
+      .eq("deal_id", dealId)
+      .order("version", { ascending: false }),
+    supabase
+      .from("portal_access")
+      .select("id, full_name, email, user_id")
+      .eq("deal_id", dealId)
+      .is("revoked_at", null)
+      .order("created_at"),
+    supabase.from("portal_views").select("access_id, viewed_at").eq("deal_id", dealId).order("viewed_at", { ascending: false }),
+    supabase.from("deal_stage_history").select("to_stage, changed_at").eq("deal_id", dealId),
+  ]);
+  const failed = updates.error ?? access.error ?? views.error ?? history.error;
+  if (failed) throw new Error(`Could not load the client view: ${failed.message}`);
+
+  const saDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" });
+  const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as { full_name?: string } | null;
+  return {
+    ready: true,
+    updates: (updates.data ?? []).map((u) => ({
+      version: u.version,
+      title: u.title,
+      stage: u.stage,
+      stageDates: u.stage_dates ?? {},
+      holder: u.holder,
+      holderSince: u.holder_since,
+      clientDue: u.client_due,
+      documents: u.documents ?? [],
+      docsReceived: u.docs_received,
+      docsTotal: u.docs_total,
+      message: u.message,
+      declineShown: u.decline_shown,
+      publishedAt: u.published_at,
+      publishedBy: one(u.members)?.full_name ?? null,
+    })),
+    contacts: (access.data ?? []).map((a) => ({
+      id: a.id,
+      fullName: a.full_name,
+      email: a.email,
+      linked: a.user_id !== null,
+      lastSeen: (views.data ?? []).find((v) => v.access_id === a.id)?.viewed_at ?? null,
+    })),
+    history: (history.data ?? []).map((h) => ({ toStage: h.to_stage, on: saDate.format(new Date(h.changed_at)) })),
+  };
 }
